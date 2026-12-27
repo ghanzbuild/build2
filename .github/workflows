@@ -1,0 +1,103 @@
+name: VZENTRA APK Builder
+
+on:
+  workflow_dispatch:
+    inputs:
+      project_zip_url:
+        description: "Direct URL ZIP source Flutter VZENTRA"
+        required: true
+        type: string
+      release_tag:
+        description: "Tag GitHub Release tujuan upload APK (contoh v1.4.6)"
+        required: true
+        type: string
+      flutter_version:
+        description: "Versi Flutter"
+        required: true
+        default: "3.41.9"
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout builder
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ inputs.flutter_version }}
+          cache: true
+
+      - name: Download and extract project
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 "${{ inputs.project_zip_url }}" -o project.zip
+          mkdir project
+          unzip -q project.zip -d project
+          PUBSPEC="$(find project -maxdepth 4 -name pubspec.yaml -print -quit)"
+          test -n "$PUBSPEC" || { echo "pubspec.yaml tidak ditemukan"; exit 1; }
+          echo "PROJECT_ROOT=$(dirname "$PUBSPEC")" >> "$GITHUB_ENV"
+
+      - name: Prepare Android signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          test -n "$KEYSTORE_BASE64" || { echo "Secret ANDROID_KEYSTORE_BASE64 belum diisi"; exit 1; }
+          mkdir -p "$HOME/.vzentra-signing"
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$HOME/.vzentra-signing/upload-keystore.jks"
+          test -s "$HOME/.vzentra-signing/upload-keystore.jks"
+          cat > "$PROJECT_ROOT/android/key.properties" <<EOF
+          storePassword=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          keyPassword=${{ secrets.ANDROID_KEY_PASSWORD }}
+          keyAlias=${{ secrets.ANDROID_KEY_ALIAS }}
+          storeFile=$HOME/.vzentra-signing/upload-keystore.jks
+          EOF
+          chmod 600 "$PROJECT_ROOT/android/key.properties"
+
+      - name: Build release APK
+        working-directory: ${{ env.PROJECT_ROOT }}
+        run: |
+          set -euo pipefail
+          flutter pub get
+          flutter build apk --release
+
+      - name: Verify APK signature and metadata
+        working-directory: ${{ env.PROJECT_ROOT }}
+        run: |
+          set -euo pipefail
+          APK="$(find build/app/outputs/flutter-apk -maxdepth 1 -name '*.apk' -print -quit)"
+          test -n "$APK"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n1)"
+          test -n "$APKSIGNER"
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
+          mkdir -p "$GITHUB_WORKSPACE/output"
+          cp "$APK" "$GITHUB_WORKSPACE/output/VZENTRA-release.apk"
+          sha256sum "$GITHUB_WORKSPACE/output/VZENTRA-release.apk" > "$GITHUB_WORKSPACE/output/SHA256SUMS.txt"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VZENTRA-release-apk
+          path: output/*
+
+      - name: Upload APK to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release view "${{ inputs.release_tag }}" --repo "${{ github.repository }}" >/dev/null
+          gh release upload "${{ inputs.release_tag }}" output/VZENTRA-release.apk output/SHA256SUMS.txt --clobber --repo "${{ github.repository }}"
