@@ -5,15 +5,15 @@ on:
   workflow_dispatch:
     inputs:
       zip_url:
-        description: "Direct URL ZIP source Flutter VZENTRA"
+        description: "URL asset ZIP dari bot"
         required: true
         type: string
       tag:
-        description: "Tag GitHub Release tujuan upload APK"
+        description: "Tag Release"
         required: true
         type: string
       build_type:
-        description: "Tipe build dari bot"
+        description: "Jenis build dari bot"
         required: true
         type: string
       flutter_version:
@@ -49,15 +49,35 @@ jobs:
       - name: Download and extract project
         env:
           PROJECT_ZIP_URL: ${{ inputs.zip_url }}
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          test -n "$PROJECT_ZIP_URL" || { echo "URL ZIP kosong"; exit 1; }
-          curl -fL --retry 3 "$PROJECT_ZIP_URL" -o project.zip
+
+          test -n "$PROJECT_ZIP_URL" || {
+            echo "URL ZIP kosong"
+            exit 1
+          }
+
+          curl -fL --retry 3 \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/octet-stream" \
+            "$PROJECT_ZIP_URL" \
+            -o project.zip
+
+          file project.zip
+          unzip -tq project.zip
+
           mkdir project
           unzip -q project.zip -d project
+
           PUBSPEC="$(find project -maxdepth 5 -name pubspec.yaml -print -quit)"
-          test -n "$PUBSPEC" || { echo "pubspec.yaml tidak ditemukan"; exit 1; }
+
+          test -n "$PUBSPEC" || {
+            echo "pubspec.yaml tidak ditemukan"
+            exit 1
+          }
+
           echo "PROJECT_ROOT=$(dirname "$PUBSPEC")" >> "$GITHUB_ENV"
 
       - name: Prepare Android signing key
@@ -68,14 +88,32 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
           set -euo pipefail
-          test -n "$KEYSTORE_BASE64" || { echo "ANDROID_KEYSTORE_BASE64 belum diisi"; exit 1; }
-          test -n "$KEYSTORE_PASSWORD" || { echo "ANDROID_KEYSTORE_PASSWORD belum diisi"; exit 1; }
-          test -n "$KEY_PASSWORD" || { echo "ANDROID_KEY_PASSWORD belum diisi"; exit 1; }
-          test -n "$KEY_ALIAS" || { echo "ANDROID_KEY_ALIAS belum diisi"; exit 1; }
+
+          test -n "$KEYSTORE_BASE64" || {
+            echo "ANDROID_KEYSTORE_BASE64 belum diisi"
+            exit 1
+          }
+
+          test -n "$KEYSTORE_PASSWORD" || {
+            echo "ANDROID_KEYSTORE_PASSWORD belum diisi"
+            exit 1
+          }
+
+          test -n "$KEY_PASSWORD" || {
+            echo "ANDROID_KEY_PASSWORD belum diisi"
+            exit 1
+          }
+
+          test -n "$KEY_ALIAS" || {
+            echo "ANDROID_KEY_ALIAS belum diisi"
+            exit 1
+          }
 
           mkdir -p "$HOME/.vzentra-signing"
 
-          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$HOME/.vzentra-signing/upload-keystore.jks"
+          printf '%s' "$KEYSTORE_BASE64" \
+            | base64 --decode \
+            > "$HOME/.vzentra-signing/upload-keystore.jks"
 
           test -s "$HOME/.vzentra-signing/upload-keystore.jks"
 
@@ -95,23 +133,35 @@ jobs:
           flutter pub get
           flutter build apk --release
 
-      - name: Verify APK signature and metadata
+      - name: Verify APK
         working-directory: ${{ env.PROJECT_ROOT }}
         run: |
           set -euo pipefail
 
-          APK="$(find build/app/outputs/flutter-apk -maxdepth 1 -name '*.apk' -print -quit)"
-          test -n "$APK" || { echo "APK tidak ditemukan"; exit 1; }
+          APK="$(find build/app/outputs/flutter-apk \
+            -maxdepth 1 -name '*.apk' -print -quit)"
 
-          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n1)"
-          test -n "$APKSIGNER" || { echo "apksigner tidak ditemukan"; exit 1; }
+          test -n "$APK" || {
+            echo "APK tidak ditemukan"
+            exit 1
+          }
+
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" \
+            -name apksigner -type f | sort -V | tail -n1)"
+
+          test -n "$APKSIGNER" || {
+            echo "apksigner tidak ditemukan"
+            exit 1
+          }
 
           "$APKSIGNER" verify --verbose --print-certs "$APK"
 
           mkdir -p "$GITHUB_WORKSPACE/output"
+
           cp "$APK" "$GITHUB_WORKSPACE/output/VZENTRA-release.apk"
 
-          sha256sum "$GITHUB_WORKSPACE/output/VZENTRA-release.apk" > "$GITHUB_WORKSPACE/output/SHA256SUMS.txt"
+          sha256sum "$GITHUB_WORKSPACE/output/VZENTRA-release.apk" \
+            > "$GITHUB_WORKSPACE/output/SHA256SUMS.txt"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -126,9 +176,13 @@ jobs:
         run: |
           set -euo pipefail
 
-          test -n "$RELEASE_TAG" || { echo "Tag Release kosong"; exit 1; }
+          test -n "$RELEASE_TAG" || {
+            echo "Tag Release kosong"
+            exit 1
+          }
 
-          gh release view "$RELEASE_TAG" --repo "${{ github.repository }}" >/dev/null
+          gh release view "$RELEASE_TAG" \
+            --repo "${{ github.repository }}"
 
           gh release upload "$RELEASE_TAG" \
             output/VZENTRA-release.apk \
