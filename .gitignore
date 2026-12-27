@@ -1,0 +1,6 @@
+*.jks
+*.keystore
+key.properties
+*.pem
+*.p12
+.env
