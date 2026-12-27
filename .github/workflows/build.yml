@@ -54,10 +54,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          test -n "$PROJECT_ZIP_URL" || {
-            echo "URL ZIP kosong"
-            exit 1
-          }
+          test -n "$PROJECT_ZIP_URL"
 
           curl -fL --retry 3 \
             -H "Authorization: Bearer $GH_TOKEN" \
@@ -65,7 +62,6 @@ jobs:
             "$PROJECT_ZIP_URL" \
             -o project.zip
 
-          file project.zip
           unzip -tq project.zip
 
           mkdir project
@@ -86,36 +82,33 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        shell: bash
         run: |
           set -euo pipefail
 
-          test -n "$KEYSTORE_BASE64" || {
-            echo "ANDROID_KEYSTORE_BASE64 belum diisi"
-            exit 1
-          }
-
-          test -n "$KEYSTORE_PASSWORD" || {
-            echo "ANDROID_KEYSTORE_PASSWORD belum diisi"
-            exit 1
-          }
-
-          test -n "$KEY_PASSWORD" || {
-            echo "ANDROID_KEY_PASSWORD belum diisi"
-            exit 1
-          }
-
-          test -n "$KEY_ALIAS" || {
-            echo "ANDROID_KEY_ALIAS belum diisi"
-            exit 1
-          }
+          for NAME in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_PASSWORD KEY_ALIAS; do
+            if [ -z "${!NAME:-}" ]; then
+              echo "Secret $NAME belum diisi"
+              exit 1
+            fi
+          done
 
           mkdir -p "$HOME/.vzentra-signing"
 
           printf '%s' "$KEYSTORE_BASE64" \
+            | tr -d '[:space:]' \
             | base64 --decode \
             > "$HOME/.vzentra-signing/upload-keystore.jks"
 
-          test -s "$HOME/.vzentra-signing/upload-keystore.jks"
+          if [ ! -s "$HOME/.vzentra-signing/upload-keystore.jks" ]; then
+            echo "File JKS kosong atau gagal dibuat"
+            exit 1
+          fi
+
+          keytool -list \
+            -keystore "$HOME/.vzentra-signing/upload-keystore.jks" \
+            -storepass "$KEYSTORE_PASSWORD" \
+            -alias "$KEY_ALIAS"
 
           cat > "$PROJECT_ROOT/android/key.properties" <<EOF
           storePassword=$KEYSTORE_PASSWORD
@@ -130,6 +123,7 @@ jobs:
         working-directory: ${{ env.PROJECT_ROOT }}
         run: |
           set -euo pipefail
+
           flutter pub get
           flutter build apk --release
 
@@ -141,18 +135,18 @@ jobs:
           APK="$(find build/app/outputs/flutter-apk \
             -maxdepth 1 -name '*.apk' -print -quit)"
 
-          test -n "$APK" || {
+          if [ -z "$APK" ]; then
             echo "APK tidak ditemukan"
             exit 1
-          }
+          fi
 
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" \
             -name apksigner -type f | sort -V | tail -n1)"
 
-          test -n "$APKSIGNER" || {
+          if [ -z "$APKSIGNER" ]; then
             echo "apksigner tidak ditemukan"
             exit 1
-          }
+          fi
 
           "$APKSIGNER" verify --verbose --print-certs "$APK"
 
@@ -176,10 +170,10 @@ jobs:
         run: |
           set -euo pipefail
 
-          test -n "$RELEASE_TAG" || {
+          if [ -z "$RELEASE_TAG" ]; then
             echo "Tag Release kosong"
             exit 1
-          }
+          fi
 
           gh release view "$RELEASE_TAG" \
             --repo "${{ github.repository }}"
